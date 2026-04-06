@@ -1,0 +1,92 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - Azure PR AI Reviewer</title>
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <style>
+        :root { --bs-body-bg: #f8f9fb; }
+        body { background-color: var(--bs-body-bg); }
+        .hero-section { background: linear-gradient(135deg, #e9f0ff 0%, #f8f9fb 100%); border-bottom: 1px solid #e0e7ff; }
+        .navbar-brand { font-weight: 700; font-size: 1.2rem; }
+        pre code { font-size: 0.82rem; }
+        .badge-danger    { background-color: #dc3545 !important; color: #fff; }
+        .badge-warning   { background-color: #ffc107 !important; color: #212529; }
+        .badge-primary   { background-color: #0d6efd !important; color: #fff; }
+        .badge-secondary { background-color: #6c757d !important; color: #fff; }
+        .filter-btn.active { opacity: 1; font-weight: 600; }
+        .filter-btn:not(.active) { opacity: 0.65; }
+        .auth-pill { font-size: 0.78rem; }
+    </style>
+</head>
+<body>
+    <header>
+        <nav class="navbar navbar-expand-md navbar-light bg-white border-bottom shadow-sm mb-0">
+            <div class="container-fluid px-4">
+                <a class="navbar-brand text-primary" asp-area="" asp-page="/Index">🤖 PR AI Reviewer</a>
+                <button class="navbar-toggler" type="button" data-bs-toggle="collapse"
+                        data-bs-target="#navContent" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+
+                <div class="collapse navbar-collapse" id="navContent">
+                    <ul class="navbar-nav me-auto">
+                        <li class="nav-item"><a class="nav-link" asp-page="/Index">Home</a></li>
+                        <li class="nav-item"><a class="nav-link" asp-page="/Setup">Setup Guide</a></li>
+                    </ul>
+
+                    <!-- Auth status pills -->
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+
+                        @* ── GitHub (Copilot) ── *@
+                        @{
+                            var ghLogin  = Context.Session.GetString("GitHubLogin");
+                            var ghAvatar = Context.Session.GetString("GitHubAvatarUrl");
+                            var ghLoggedIn = !string.IsNullOrEmpty(Context.Session.GetString("GitHubAccessToken"));
+                        }
+                        @if (ghLoggedIn)
+                        {
+                            <span class="badge bg-dark auth-pill px-2 py-1 d-flex align-items-center gap-1">
+                                @if (!string.IsNullOrEmpty(ghAvatar))
+                                {
+                                    <img src="@ghAvatar" width="16" height="16" class="rounded-circle" alt="" />
+                                }
+                                else
+                                {
+                                    <span>🐙</span>
+                                }
+                                @ghLogin
+                            </span>
+                            <a href="/GitHubAuth/Logout" class="btn btn-sm btn-outline-secondary auth-pill">GitHub Sign Out</a>
+                        }
+                        else
+                        {
+                            <a href="/GitHubAuth/Login" class="btn btn-sm btn-dark auth-pill">
+                                🐙 Sign in (GitHub Copilot)
+                            </a>
+                        }
+                    </div>
+                </div>
+            </div>
+        </nav>
+    </header>
+
+    <main role="main" class="pb-5">
+        @RenderBody()
+    </main>
+
+    <footer class="border-top py-3 bg-white text-muted">
+        <div class="container d-flex justify-content-between align-items-center small">
+            <span>&copy; @DateTime.Now.Year Azure PR AI Reviewer</span>
+            <span>Powered by GitHub Copilot &amp; Azure DevOps REST API</span>
+        </div>
+    </footer>
+
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/js/site.js" asp-append-version="true"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

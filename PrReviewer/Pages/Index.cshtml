@@ -1,0 +1,477 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "PR AI Reviewer";
+}
+
+<!-- ════════════════════════════════════════════════════════
+     Auth Guard — must be signed in to both before reviewing
+═════════════════════════════════════════════════════════ -->
+@if (!Model.IsGitHubLoggedIn)
+{
+    <div class="container py-5">
+        <div class="row justify-content-center">
+            <div class="col-lg-6 text-center">
+                <div class="display-1 mb-3">🔐</div>
+                <h2 class="fw-bold mb-2">Sign in with GitHub to get started</h2>
+                <p class="text-muted mb-4">
+                    GitHub Copilot is used to power the AI review. Sign in with your GitHub account to continue.
+                    Azure DevOps pull requests are accessed using the PAT configured on the server.
+                </p>
+
+                <div class="d-flex justify-content-center">
+                    <div class="card shadow-sm" style="max-width:320px;width:100%;">
+                        <div class="card-body text-center p-4">
+                            <div class="fs-1 mb-2">🐙</div>
+                            <h5 class="card-title mb-2">GitHub</h5>
+                            <p class="text-muted small mb-3">Required to use GitHub Copilot for AI review.</p>
+                            <a href="/GitHubAuth/Login" class="btn btn-dark w-100">
+                                Sign in with GitHub
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <p class="mt-4 text-muted small">
+                    Need help setting up credentials? Visit the <a href="/Setup">Setup Guide</a>.
+                </p>
+            </div>
+        </div>
+    </div>
+}
+else
+{
+    <!-- ═══════════════════════════════════════════════════════
+         Hero / Input Section (authenticated)
+    ════════════════════════════════════════════════════════ -->
+    <div class="hero-section py-5 mb-4">
+        <div class="container">
+            <div class="row justify-content-center">
+                <div class="col-lg-8 text-center">
+                    <h1 class="display-5 fw-bold mb-2">
+                        <span class="text-primary">🤖</span> Azure PR AI Reviewer
+                    </h1>
+                    <p class="lead text-muted mb-4">
+                        Paste an Azure DevOps pull request link and let AI find logical errors,
+                        naming convention issues, coding standard violations, and more.
+                    </p>
+
+                    <form method="post" id="reviewForm">
+                        <!-- PR URL input row -->
+                        <div class="input-group input-group-lg shadow-sm mb-3">
+                            <span class="input-group-text bg-white border-end-0">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" class="text-muted" viewBox="0 0 16 16">
+                                    <path d="M6.354 5.5H4a3 3 0 0 0 0 6h3a3 3 0 0 0 2.83-4H9c-.086 0-.17.01-.25.031A2 2 0 0 1 7 10.5H4a2 2 0 1 1 0-4h1.535c.218-.376.495-.714.82-1z"/>
+                                    <path d="M9 5.5a3 3 0 0 0-2.83 4h1.098A2 2 0 0 1 9 6.5h3a2 2 0 1 1 0 4h-1.535a4.02 4.02 0 0 1-.82 1H12a3 3 0 1 0 0-6H9z"/>
+                                </svg>
+                            </span>
+                            <input asp-for="PrUrl"
+                                   type="url"
+                                   class="form-control border-start-0 ps-0"
+                                   placeholder="https://dev.azure.com/org/project/_git/repo/pullrequest/123"
+                                   autocomplete="off" />
+                            <button type="submit" class="btn btn-primary px-4 fw-semibold" id="submitBtn">
+                                <span id="btnText">🔍 Review PR</span>
+                                <span id="btnSpinner" class="d-none">
+                                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                                    Analysing…
+                                </span>
+                            </button>
+                        </div>
+
+                        <!-- Model selector row -->
+                        <div class="row g-2 align-items-center justify-content-center mb-2">
+                            <div class="col-auto">
+                                <label class="form-label mb-0 fw-semibold" for="modelSelect">AI Model:</label>
+                            </div>
+                            <div class="col-sm-5">
+                                <select asp-for="SelectedModel" id="modelSelect" class="form-select form-select-sm">
+                                    @foreach (var m in Model.AvailableModels)
+                                    {
+                                        if (m.IsDefault)
+                                        {
+                                            <option value="@m.Id" selected>@m.DisplayName</option>
+                                        }
+                                        else
+                                        {
+                                            <option value="@m.Id">@m.DisplayName</option>
+                                        }
+                                    }
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Model info bar -->
+                        <div id="modelInfoBar" class="form-text text-center mt-1">
+                            @{
+                                var defaultModel = Model.AvailableModels.FirstOrDefault(m => m.IsDefault)
+                                               ?? Model.AvailableModels.FirstOrDefault();
+                            }
+                            @if (defaultModel != null)
+                            {
+                                <span>Context window: <strong>@defaultModel.ContextWindow.ToString("N0") tokens</strong> · Cost: <strong>$@defaultModel.CostPer1KInputTokens / 1K input</strong>, <strong>$@defaultModel.CostPer1KOutputTokens / 1K output</strong></span>
+                            }
+                        </div>
+
+                        <div class="form-text mt-2 text-start">
+                            Supports <code>dev.azure.com</code> and <code>*.visualstudio.com</code> URL formats.
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════
+         Error Banner
+    ════════════════════════════════════════════════════════ -->
+    @if (!string.IsNullOrEmpty(Model.ErrorMessage))
+    {
+        <div class="container mb-4">
+            <div class="alert alert-danger d-flex align-items-start gap-2" role="alert">
+                <span class="fs-5">⚠️</span>
+                <div>
+                    <strong>Could not complete review.</strong><br />
+                    @Model.ErrorMessage
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- ═══════════════════════════════════════════════════════
+         Review Results
+    ════════════════════════════════════════════════════════ -->
+    @if (Model.ReviewResult is not null)
+    {
+        var pr     = Model.ReviewResult.PrDetails;
+        var result = Model.ReviewResult;
+
+        <div class="container mb-5">
+
+            <!-- ── PR Header Card ─────────────────────────────── -->
+            <div class="card shadow-sm mb-4">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap align-items-start gap-3">
+                        @if (!string.IsNullOrEmpty(pr.CreatedBy.ImageUrl))
+                        {
+                            <img src="@pr.CreatedBy.ImageUrl" alt="@pr.CreatedBy.DisplayName"
+                                 class="rounded-circle border" width="56" height="56" />
+                        }
+                        else
+                        {
+                            <div class="rounded-circle bg-primary d-flex align-items-center justify-content-center text-white fw-bold"
+                                 style="width:56px;height:56px;font-size:1.4rem;">
+                                @(pr.CreatedBy.DisplayName.Length > 0 ? pr.CreatedBy.DisplayName[0].ToString().ToUpper() : "?")
+                            </div>
+                        }
+                        <div class="flex-grow-1">
+                            <h4 class="card-title mb-1">
+                                <a href="@Model.PrUrl" target="_blank" class="text-decoration-none">
+                                    #@pr.PullRequestId – @pr.Title
+                                </a>
+                            </h4>
+                            <div class="d-flex flex-wrap gap-2 align-items-center text-muted small">
+                                <span>👤 <strong>@pr.CreatedBy.DisplayName</strong> (@pr.CreatedBy.UniqueName)</span>
+                                <span>·</span>
+                                <span>📁 @pr.RepositoryName</span>
+                                <span>·</span>
+                                <span>🌿 <code>@pr.SourceBranch</code> → <code>@pr.TargetBranch</code></span>
+                                <span>·</span>
+                                <span>📅 @pr.CreationDate.ToString("dd MMM yyyy HH:mm")</span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(pr.Description))
+                            {
+                                <p class="mt-2 mb-0 text-body-secondary" style="white-space:pre-line;">@pr.Description</p>
+                            }
+                        </div>
+                        <span class="badge @(pr.Status == "active" ? "bg-success" : "bg-secondary") fs-6">
+                            @pr.Status.ToUpperInvariant()
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ── Token Usage Card ──────────────────────────── -->
+            @if (result.UsageInfo != null)
+            {
+                <div class="card shadow-sm mb-4 border-start border-4 border-info">
+                    <div class="card-body">
+                        <h6 class="card-title text-info mb-3">⚡ Token Usage — @result.UsageInfo.ModelUsed</h6>
+                        <div class="row g-3 text-center">
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-info bg-opacity-10">
+                                    <div class="fs-5 fw-bold text-info">@result.UsageInfo.PromptTokens.ToString("N0")</div>
+                                    <div class="small text-muted">Prompt Tokens</div>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-info bg-opacity-10">
+                                    <div class="fs-5 fw-bold text-info">@result.UsageInfo.CompletionTokens.ToString("N0")</div>
+                                    <div class="small text-muted">Completion Tokens</div>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-info bg-opacity-10">
+                                    <div class="fs-5 fw-bold text-info">@result.UsageInfo.TotalTokens.ToString("N0")</div>
+                                    <div class="small text-muted">Total Tokens</div>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-success bg-opacity-10">
+                                    <div class="fs-5 fw-bold text-success">$@result.UsageInfo.EstimatedCostUsd.ToString("F4")</div>
+                                    <div class="small text-muted">Est. Cost (USD)</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+
+            <!-- ── AI Review Summary Card ────────────────────── -->
+            <div class="card shadow-sm mb-4 border-start border-4 border-primary">
+                <div class="card-body">
+                    <h5 class="card-title mb-2">📋 AI Review Summary</h5>
+                    <p class="mb-3">@result.OverallSummary</p>
+
+                    <div class="row g-2 text-center">
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 rounded bg-danger bg-opacity-10">
+                                <div class="fs-4 fw-bold text-danger">@result.CriticalCount</div>
+                                <div class="small text-muted">Critical</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 rounded bg-warning bg-opacity-10">
+                                <div class="fs-4 fw-bold text-warning">@result.WarningCount</div>
+                                <div class="small text-muted">Warnings</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 rounded bg-primary bg-opacity-10">
+                                <div class="fs-4 fw-bold text-primary">@result.SuggestionCount</div>
+                                <div class="small text-muted">Suggestions</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 rounded bg-secondary bg-opacity-10">
+                                <div class="fs-4 fw-bold text-secondary">@result.InfoCount</div>
+                                <div class="small text-muted">Info</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ── Issues List ───────────────────────────────── -->
+            @if (result.HasIssues)
+            {
+                <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+                    <span class="fw-semibold me-1">Filter:</span>
+                    <button class="btn btn-sm btn-outline-secondary filter-btn active" data-filter="all">All (@result.Issues.Count)</button>
+                    @if (result.CriticalCount > 0)
+                    {
+                        <button class="btn btn-sm btn-outline-danger filter-btn" data-filter="Critical">🔴 Critical (@result.CriticalCount)</button>
+                    }
+                    @if (result.WarningCount > 0)
+                    {
+                        <button class="btn btn-sm btn-outline-warning filter-btn" data-filter="Warning">🟡 Warning (@result.WarningCount)</button>
+                    }
+                    @if (result.SuggestionCount > 0)
+                    {
+                        <button class="btn btn-sm btn-outline-primary filter-btn" data-filter="Suggestion">🔵 Suggestion (@result.SuggestionCount)</button>
+                    }
+                    @if (result.InfoCount > 0)
+                    {
+                        <button class="btn btn-sm btn-outline-secondary filter-btn" data-filter="Info">⚪ Info (@result.InfoCount)</button>
+                    }
+                </div>
+
+                <div id="issueList">
+                    @foreach (var issue in result.Issues)
+                    {
+                        var borderColor = issue.Severity switch
+                        {
+                            "Critical"   => "border-danger",
+                            "Warning"    => "border-warning",
+                            "Suggestion" => "border-primary",
+                            _            => "border-secondary"
+                        };
+
+                        <div class="card shadow-sm mb-3 border-start border-4 @borderColor issue-card"
+                             data-severity="@issue.Severity">
+                            <div class="card-body">
+                                <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-2">
+                                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                                        <span class="fs-5">@issue.CategoryIcon</span>
+                                        <span class="badge @issue.SeverityBadgeClass text-uppercase">@issue.Severity</span>
+                                        <span class="badge bg-light text-dark border">@issue.Category</span>
+                                        @if (!string.IsNullOrEmpty(issue.FilePath) && issue.FilePath != "General")
+                                        {
+                                            <code class="small bg-light px-2 py-1 rounded">
+                                                @issue.FilePath@(issue.LineNumber.HasValue ? $":{issue.LineNumber}" : "")
+                                            </code>
+                                        }
+                                    </div>
+                                </div>
+
+                                <p class="mb-0">@issue.Description</p>
+
+                                @if (!string.IsNullOrWhiteSpace(issue.SuggestedFix))
+                                {
+                                    <div class="mt-3">
+                                        <div class="d-flex align-items-center gap-1 mb-1 text-success fw-semibold small">
+                                            <span>✅ Suggested Fix</span>
+                                        </div>
+                                        <pre class="bg-dark text-light p-3 rounded small overflow-auto" style="max-height:300px;"><code>@issue.SuggestedFix</code></pre>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="alert alert-success d-flex align-items-center gap-2">
+                    <span class="fs-4">✅</span>
+                    <span><strong>No issues found!</strong> The pull request looks good.</span>
+                </div>
+            }
+
+            <!-- ── Changed Files ─────────────────────────────── -->
+            @if (result.FileChanges.Count > 0)
+            {
+                <div class="card shadow-sm mt-4">
+                    <div class="card-header bg-light fw-semibold"
+                         data-bs-toggle="collapse"
+                         data-bs-target="#filesCollapse"
+                         style="cursor:pointer;">
+                        📂 Changed Files (@result.FileChanges.Count)
+                        <span class="float-end small text-muted">click to expand</span>
+                    </div>
+                    <div class="collapse" id="filesCollapse">
+                        <ul class="list-group list-group-flush">
+                            @foreach (var file in result.FileChanges)
+                            {
+                                var changeIcon = file.ChangeType.ToLower() switch
+                                {
+                                    "add"    => "🟢",
+                                    "delete" => "🔴",
+                                    "rename" => "🔀",
+                                    _        => "🟡"
+                                };
+                                <li class="list-group-item d-flex align-items-center gap-2 small">
+                                    <span>@changeIcon</span>
+                                    <code>@file.FilePath</code>
+                                    <span class="badge bg-secondary ms-auto">@file.ChangeType</span>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </div>
+            }
+
+            <p class="text-muted small text-end mt-2">Reviewed at @result.ReviewedAt</p>
+        </div>
+    }
+    else if (string.IsNullOrEmpty(Model.PrUrl))
+    {
+        <!-- Landing state: feature highlights -->
+        <div class="container mb-5">
+            <div class="row g-4 text-center">
+                <div class="col-md-4">
+                    <div class="card h-100 shadow-sm border-0">
+                        <div class="card-body p-4">
+                            <div class="fs-1 mb-2">🧠</div>
+                            <h5 class="card-title">Logic Review</h5>
+                            <p class="text-muted small">Detects incorrect algorithms, missing null-checks, edge cases, and off-by-one errors.</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card h-100 shadow-sm border-0">
+                        <div class="card-body p-4">
+                            <div class="fs-1 mb-2">🏷️</div>
+                            <h5 class="card-title">Naming Conventions</h5>
+                            <p class="text-muted small">Flags non-standard variable, method, class, and file names compared to C# conventions.</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card h-100 shadow-sm border-0">
+                        <div class="card-body p-4">
+                            <div class="fs-1 mb-2">📏</div>
+                            <h5 class="card-title">Coding Standards</h5>
+                            <p class="text-muted small">Identifies deviations from patterns already established in the rest of the codebase.</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card h-100 shadow-sm border-0">
+                        <div class="card-body p-4">
+                            <div class="fs-1 mb-2">🔒</div>
+                            <h5 class="card-title">Security</h5>
+                            <p class="text-muted small">Catches hardcoded secrets, missing input validation, and insecure patterns.</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card h-100 shadow-sm border-0">
+                        <div class="card-body p-4">
+                            <div class="fs-1 mb-2">⚡</div>
+                            <h5 class="card-title">Performance</h5>
+                            <p class="text-muted small">Spots N+1 queries, unnecessary allocations, and missing async/await usage.</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card h-100 shadow-sm border-0">
+                        <div class="card-body p-4">
+                            <div class="fs-1 mb-2">✅</div>
+                            <h5 class="card-title">Suggested Fixes</h5>
+                            <p class="text-muted small">For every issue found, the AI provides a concrete code snippet to resolve it.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+@section Scripts {
+<script>
+    // Build per-model info lookup from server-rendered data
+    const modelInfo = {
+        @foreach (var m in Model.AvailableModels)
+        {
+            @:  "@m.Id": { context: @m.ContextWindow, inputCost: @m.CostPer1KInputTokens, outputCost: @m.CostPer1KOutputTokens },
+        }
+    };
+
+    document.getElementById('modelSelect')?.addEventListener('change', function () {
+        const info = modelInfo[this.value];
+        const bar  = document.getElementById('modelInfoBar');
+        if (info && bar) {
+            bar.innerHTML = `Context window: <strong>${info.context.toLocaleString()} tokens</strong> · Cost: <strong>$${info.inputCost} / 1K input</strong>, <strong>$${info.outputCost} / 1K output</strong>`;
+        }
+    });
+
+    document.getElementById('reviewForm')?.addEventListener('submit', function () {
+        document.getElementById('btnText').classList.add('d-none');
+        document.getElementById('btnSpinner').classList.remove('d-none');
+        document.getElementById('submitBtn').disabled = true;
+    });
+
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+        btn.addEventListener('click', function () {
+            document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+            this.classList.add('active');
+            const filter = this.dataset.filter;
+            document.querySelectorAll('.issue-card').forEach(card => {
+                card.style.display = (filter === 'all' || card.dataset.severity === filter) ? '' : 'none';
+            });
+        });
+    });
+</script>
+}
+

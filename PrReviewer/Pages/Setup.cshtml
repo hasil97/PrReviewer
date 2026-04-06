@@ -1,0 +1,199 @@
+@page
+@model SetupModel
+@{
+    ViewData["Title"] = "Setup Guide";
+}
+
+<div class="container py-5" style="max-width:900px;">
+    <h2 class="fw-bold mb-1">⚙️ Setup Guide</h2>
+    <p class="text-muted mb-4">Two app registrations are needed — one in Azure AD (for Azure DevOps) and one in GitHub (for Copilot).</p>
+
+    <div class="alert alert-info mb-4">
+        Users never enter any passwords or tokens in the app. Both sign-ins use standard OAuth flows —
+        the user clicks a button, authenticates with their existing account, and the app gets a short-lived token automatically.
+    </div>
+
+    <!-- Step 1 – Azure App Registration -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-primary text-white fw-semibold">Step 1 – Azure App Registration (Azure DevOps access)</div>
+        <div class="card-body">
+            <ol class="mb-0">
+                <li>Go to <a href="https://portal.azure.com" target="_blank">portal.azure.com</a> → <strong>Azure Active Directory</strong> → <strong>App registrations</strong> → <strong>New registration</strong>.</li>
+                <li>Name: e.g. <em>PR AI Reviewer</em> · Supported account types: <em>Accounts in this organizational directory only (Homesteaders Life)</em>.</li>
+                <li>Redirect URI: <strong>Web</strong> → <code>https://localhost:{port}/signin-oidc</code> (use your actual port).</li>
+                <li>After creating, go to <strong>Certificates &amp; secrets</strong> → <strong>New client secret</strong>. Copy the value immediately.</li>
+                <li>Go to <strong>API permissions</strong> → <strong>Add a permission</strong> → <strong>Azure DevOps</strong> → Delegated → <code>user_impersonation</code>. Grant admin consent.</li>
+                <li>Copy the <strong>Tenant ID</strong>, <strong>Client ID</strong>, and <strong>Client Secret</strong> into <code>appsettings.json</code>.</li>
+            </ol>
+        </div>
+    </div>
+
+    <!-- Step 2 – GitHub OAuth App -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-dark text-white fw-semibold">Step 2 – GitHub OAuth App (Copilot access)</div>
+        <div class="card-body">
+            <ol class="mb-0">
+                <li>Go to <a href="https://github.com/settings/developers" target="_blank">github.com/settings/developers</a> → <strong>OAuth Apps</strong> → <strong>New OAuth App</strong>.</li>
+                <li>Application name: <em>PR AI Reviewer</em>.</li>
+                <li>Homepage URL: <code>https://localhost:{port}</code>.</li>
+                <li>Authorization callback URL: <code>https://localhost:{port}/GitHubAuth/Callback</code>.</li>
+                <li>Click <strong>Register application</strong>, then <strong>Generate a new client secret</strong>.</li>
+                <li>Copy the <strong>Client ID</strong> and <strong>Client Secret</strong> into <code>appsettings.json</code>.</li>
+                <li><strong>Important:</strong> The GitHub account used to sign in must have an active <a href="https://github.com/features/copilot" target="_blank">GitHub Copilot</a> subscription.</li>
+            </ol>
+        </div>
+    </div>
+
+    <!-- Step 3 – appsettings.json -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-secondary text-white fw-semibold">Step 3 – Configure appsettings.json</div>
+        <div class="card-body">
+            <pre class="bg-dark text-light p-3 rounded small"><code>{
+  "AzureAd": {
+    "Instance":     "https://login.microsoftonline.com/",
+    "Domain":       "homesteaderslife.com",
+    "TenantId":     "&lt;paste Tenant ID from Step 1&gt;",
+    "ClientId":     "&lt;paste Client ID from Step 1&gt;",
+    "ClientSecret": "&lt;paste Client Secret from Step 1&gt;",
+    "CallbackPath": "/signin-oidc"
+  },
+  "GitHub": {
+    "ClientId":     "&lt;paste Client ID from Step 2&gt;",
+    "ClientSecret": "&lt;paste Client Secret from Step 2&gt;"
+  },
+  "GitHubCopilot": {
+    "Token":       "",
+    "ApiEndpoint": "https://api.githubcopilot.com/chat/completions"
+  }
+}</code></pre>
+            <div class="alert alert-warning mt-3 mb-0">
+                🔐 <strong>Security:</strong> Never commit real secrets to source control.
+                Use <a href="https://learn.microsoft.com/aspnet/core/security/app-secrets" target="_blank">User Secrets</a>
+                for local dev, and Azure Key Vault / environment variables in production.
+            </div>
+        </div>
+    </div>
+
+    <!-- Step 4 – Available Models -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-success text-white fw-semibold">Step 4 – Available AI Models</div>
+        <div class="card-body">
+            <p class="mb-2">The following models are available via GitHub Copilot. The user selects the model in the UI before each review:</p>
+            <table class="table table-sm table-bordered mb-0">
+                <thead class="table-light"><tr><th>Model</th><th>Context</th><th>Input / 1K tokens</th><th>Output / 1K tokens</th><th>Best for</th></tr></thead>
+                <tbody>
+                    <tr><td>GPT-4o</td><td>128K</td><td>$0.005</td><td>$0.015</td><td>Complex logic &amp; deep review</td></tr>
+                    <tr><td>GPT-4o Mini</td><td>128K</td><td>$0.00015</td><td>$0.0006</td><td>Fast &amp; cheap checks</td></tr>
+                    <tr><td>GPT-4 Turbo</td><td>128K</td><td>$0.01</td><td>$0.03</td><td>Strong reasoning</td></tr>
+                    <tr><td>o1-mini</td><td>128K</td><td>$0.003</td><td>$0.012</td><td>Logic &amp; security analysis</td></tr>
+                    <tr><td>Claude 3.5 Sonnet</td><td>200K</td><td>$0.003</td><td>$0.015</td><td>Large codebases, nuanced review</td></tr>
+                </tbody>
+            </table>
+            <p class="text-muted small mt-2 mb-0">Costs are estimates based on public pricing. Actual consumption is shown after each review.</p>
+        </div>
+    </div>
+
+    <!-- Step 5 – Supported URLs -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-warning fw-semibold">Step 5 – Supported Azure DevOps PR URL Formats</div>
+        <div class="card-body">
+            <ul class="mb-0">
+                <li><code>https://dev.azure.com/<em>org</em>/<em>project</em>/_git/<em>repo</em>/pullrequest/<em>id</em></code></li>
+                <li><code>https://<em>org</em>.visualstudio.com/<em>project</em>/_git/<em>repo</em>/pullrequest/<em>id</em></code></li>
+            </ul>
+        </div>
+    </div>
+
+    <a asp-page="/Index" class="btn btn-primary">← Back to Reviewer</a>
+</div>
+
+
+<div class="container py-5" style="max-width:860px;">
+    <h2 class="fw-bold mb-4">⚙️ Setup Guide</h2>
+
+    <div class="alert alert-info mb-4">
+        This application requires two things to work: an <strong>Azure DevOps Personal Access Token (PAT)</strong>
+        to fetch pull request data, and an <strong>OpenAI or Azure OpenAI API key</strong> to perform the review.
+    </div>
+
+    <!-- Step 1 -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-primary text-white fw-semibold">Step 1 – Azure DevOps Personal Access Token</div>
+        <div class="card-body">
+            <ol class="mb-0">
+                <li>Sign in to <a href="https://dev.azure.com" target="_blank">dev.azure.com</a>.</li>
+                <li>Click your profile picture (top right) → <strong>Personal access tokens</strong>.</li>
+                <li>Click <strong>New Token</strong>, give it a name, set an expiry, and select these scopes:
+                    <ul>
+                        <li><code>Code (Read)</code> – to read pull request file content</li>
+                        <li><code>Pull Request Threads (Read &amp; Write)</code> – to read PR details</li>
+                    </ul>
+                </li>
+                <li>Copy the token and add it to <code>appsettings.json</code> (see Step 3).</li>
+            </ol>
+        </div>
+    </div>
+
+    <!-- Step 2 -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-success text-white fw-semibold">Step 2 – OpenAI / Azure OpenAI API Key</div>
+        <div class="card-body">
+            <h6 class="fw-semibold">Option A – Standard OpenAI</h6>
+            <ol>
+                <li>Visit <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com/api-keys</a>.</li>
+                <li>Create a new secret key.</li>
+                <li>Set <code>OpenAI:ApiKey</code> in <code>appsettings.json</code>.</li>
+                <li>Set <code>AzureOpenAI:UseAzureOpenAI</code> to <code>false</code>.</li>
+            </ol>
+            <hr />
+            <h6 class="fw-semibold">Option B – Azure OpenAI</h6>
+            <ol>
+                <li>Create an Azure OpenAI resource in the Azure Portal.</li>
+                <li>Deploy a model (e.g. <code>gpt-4o</code> or <code>gpt-4</code>).</li>
+                <li>Copy the <strong>Endpoint</strong> and <strong>API Key</strong> from the resource's Keys &amp; Endpoint blade.</li>
+                <li>Set <code>AzureOpenAI:UseAzureOpenAI</code> to <code>true</code> and fill in the endpoint, key, and deployment name.</li>
+            </ol>
+        </div>
+    </div>
+
+    <!-- Step 3 -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-secondary text-white fw-semibold">Step 3 – Configure appsettings.json</div>
+        <div class="card-body">
+            <p>Edit <code>appsettings.json</code> (or use <code>appsettings.Development.json</code> locally, or environment variables in production):</p>
+            <pre class="bg-dark text-light p-3 rounded small"><code>{
+  "AzureDevOps": {
+    "PersonalAccessToken": "YOUR_PAT_HERE"
+  },
+  "AzureOpenAI": {
+    "UseAzureOpenAI": true,
+    "Endpoint": "https://YOUR_RESOURCE.openai.azure.com/",
+    "ApiKey": "YOUR_AZURE_OPENAI_KEY",
+    "DeploymentOrModelName": "gpt-4o"
+  },
+  "OpenAI": {
+    "ApiKey": "sk-..."
+  }
+}</code></pre>
+            <div class="alert alert-warning mt-3 mb-0">
+                <strong>🔐 Security:</strong> Never commit real keys to source control.
+                Use <a href="https://learn.microsoft.com/aspnet/core/security/app-secrets" target="_blank">User Secrets</a> or
+                environment variables in production.
+            </div>
+        </div>
+    </div>
+
+    <!-- Step 4 -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-warning fw-semibold">Step 4 – Supported URL Formats</div>
+        <div class="card-body">
+            <p>The application supports the following Azure DevOps PR URL patterns:</p>
+            <ul>
+                <li><code>https://dev.azure.com/<em>org</em>/<em>project</em>/_git/<em>repo</em>/pullrequest/<em>id</em></code></li>
+                <li><code>https://<em>org</em>.visualstudio.com/<em>project</em>/_git/<em>repo</em>/pullrequest/<em>id</em></code></li>
+            </ul>
+        </div>
+    </div>
+
+    <a asp-page="/Index" class="btn btn-primary">← Back to Reviewer</a>
+</div>
