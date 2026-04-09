@@ -74,14 +74,20 @@ public sealed class AzureDevOpsService : IAzureDevOpsService
         var response = await SendAuthorizedAsync(url);
         var json = await EnsureJsonResponseAsync(response, url);
 
+        var sourceBranch = CleanBranchName(json["sourceRefName"]?.Value<string>());
+        var targetBranch = CleanBranchName(json["targetRefName"]?.Value<string>());
+        
+        _logger.LogDebug("Extracted source branch: '{SourceBranch}' (length: {Length})", sourceBranch, sourceBranch.Length);
+        _logger.LogDebug("Extracted target branch: '{TargetBranch}' (length: {Length})", targetBranch, targetBranch.Length);
+
         return new PullRequestDetails
         {
             PullRequestId  = json["pullRequestId"]?.Value<int>() ?? c.PullRequestId,
             Title          = json["title"]?.Value<string>() ?? "(no title)",
             Description    = json["description"]?.Value<string>() ?? string.Empty,
             Status         = json["status"]?.Value<string>() ?? "unknown",
-            SourceBranch   = CleanBranchName(json["sourceRefName"]?.Value<string>()),
-            TargetBranch   = CleanBranchName(json["targetRefName"]?.Value<string>()),
+            SourceBranch   = sourceBranch,
+            TargetBranch   = targetBranch,
             RepositoryName = json["repository"]?["name"]?.Value<string>() ?? c.RepositoryId,
             CreationDate   = json["creationDate"]?.Value<DateTime>() ?? DateTime.UtcNow,
             WebUrl         = json["url"]?.Value<string>() ?? string.Empty,
@@ -100,7 +106,10 @@ public sealed class AzureDevOpsService : IAzureDevOpsService
 
     public async Task<List<PrFileChange>> GetPullRequestFileChangesAsync(AzurePrUrlComponents c)
     {
-        // 1. Get the list of iterations to find the latest one
+        // 1. Get PR details first to get the source branch
+        var prDetails = await GetPullRequestDetailsAsync(c);
+        
+        // 2. Get the list of iterations to find the latest one
         var iterationsUrl = $"https://dev.azure.com/{c.Organization}/{c.Project}/_apis/git/repositories/{c.RepositoryId}/pullrequests/{c.PullRequestId}/iterations?api-version=7.1";
         var iterResponse  = await SendAuthorizedAsync(iterationsUrl);
         var iterJson       = await EnsureJsonResponseAsync(iterResponse, iterationsUrl);
@@ -108,21 +117,21 @@ public sealed class AzureDevOpsService : IAzureDevOpsService
         var lastIter       = iterations.Count > 0 ? iterations[^1] : null;
         var latestIterId   = lastIter?["id"]?.Value<int>() ?? 1;
 
-        // 2. Get the changes for that iteration
+        // 3. Get the changes for that iteration
         var changesUrl = $"https://dev.azure.com/{c.Organization}/{c.Project}/_apis/git/repositories/{c.RepositoryId}/pullrequests/{c.PullRequestId}/iterations/{latestIterId}/changes?api-version=7.1";
         var changesResp = await SendAuthorizedAsync(changesUrl);
         var changesJson = await EnsureJsonResponseAsync(changesResp, changesUrl);
         var changeItems = changesJson["changeEntries"] as JArray ?? new JArray();
 
         var fileChanges = new List<PrFileChange>();
-        var tasks       = changeItems.Select(item => FetchFileDiffAsync(c, item, latestIterId)).ToArray();
+        var tasks       = changeItems.Select(item => FetchFileDiffAsync(c, item, latestIterId, prDetails.SourceBranch)).ToArray();
         var results     = await Task.WhenAll(tasks);
 
         fileChanges.AddRange(results.Where(r => r is not null).Select(r => r!));
         return fileChanges;
     }
 
-    private async Task<PrFileChange?> FetchFileDiffAsync(AzurePrUrlComponents c, JToken item, int iterationId)
+    private async Task<PrFileChange?> FetchFileDiffAsync(AzurePrUrlComponents c, JToken item, int iterationId, string sourceBranch)
     {
         try
         {
@@ -141,12 +150,15 @@ public sealed class AzureDevOpsService : IAzureDevOpsService
                     DiffContent = "[Binary file – diff not shown]"
                 };
 
-            // Fetch the diff for this specific file
+            // Fetch the diff for this specific file using the source branch
             var encodedPath = Uri.EscapeDataString(path.TrimStart('/'));
-            var diffUrl     = $"https://dev.azure.com/{c.Organization}/{c.Project}/_apis/git/repositories/{c.RepositoryId}/pullrequests/{c.PullRequestId}/iterations/{iterationId}/statuses?api-version=7.1";
+            // Ensure branch name is clean (trim any whitespace)
+            var cleanBranch = sourceBranch.Trim();
+            var fullRefPath = $"refs/heads/{cleanBranch}";
 
-            // Use the generic diff endpoint instead
-            var fileContentUrl = $"https://dev.azure.com/{c.Organization}/{c.Project}/_apis/git/repositories/{c.RepositoryId}/items?path={encodedPath}&api-version=7.1&versionDescriptor.version=refs%2Fpull%2F{c.PullRequestId}%2Fmerge&versionDescriptor.versionType=branch";
+            var fileContentUrl = $"https://dev.azure.com/{c.Organization}/{c.Project}/_apis/git/repositories/{c.RepositoryId}/items?path={encodedPath}&api-version=7.1&versionDescriptor.version={Uri.EscapeDataString(cleanBranch)}&versionDescriptor.versionType=branch";
+
+            _logger.LogDebug("Fetching file content from: {Url}", fileContentUrl);
 
             string diffContent;
             try
@@ -161,11 +173,30 @@ public sealed class AzureDevOpsService : IAzureDevOpsService
                 }
                 else
                 {
-                    diffContent = "[Content unavailable – may require additional permissions]";
+                    var errorBody = await contentResp.Content.ReadAsStringAsync();
+                    _logger.LogWarning(
+                        "Failed to fetch file content for {FilePath} on branch {Branch}. Status: {StatusCode}. Response: {Response}",
+                        path,
+                        cleanBranch,
+                        contentResp.StatusCode,
+                        errorBody[..Math.Min(500, errorBody.Length)]);
+                    
+                    diffContent = contentResp.StatusCode switch
+                    {
+                        System.Net.HttpStatusCode.Forbidden => 
+                            "[Content unavailable - Access denied. Verify PAT has 'Code (Read)' scope and project visibility allows access]",
+                        System.Net.HttpStatusCode.NotFound => 
+                            "[File not found - may have been deleted, path incorrect, or branch does not exist]",
+                        System.Net.HttpStatusCode.Unauthorized => 
+                            "[Content unavailable - PAT is invalid or expired]",
+                        _ => 
+                            $"[Content unavailable – HTTP {(int)contentResp.StatusCode}]"
+                    };
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                _logger.LogWarning(ex, "Exception while fetching file content for {FilePath} on branch {Branch}", path, cleanBranch);
                 diffContent = "[Content unavailable]";
             }
 
@@ -250,8 +281,27 @@ public sealed class AzureDevOpsService : IAzureDevOpsService
         return await _httpClient.SendAsync(request);
     }
 
+    // Cache regex for whitespace removal
+    private static readonly System.Text.RegularExpressions.Regex WhitespaceRegex = 
+        new(@"\s+", System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private static string CleanBranchName(string? refName)
-        => refName?.Replace("refs/heads/", string.Empty) ?? string.Empty;
+    {
+        if (string.IsNullOrEmpty(refName))
+            return string.Empty;
+        
+        // Step 1: Trim edges
+        var cleaned = refName.Trim();
+        
+        // Step 2: Remove refs/heads/ prefix
+        if (cleaned.StartsWith("refs/heads/", StringComparison.OrdinalIgnoreCase))
+            cleaned = cleaned["refs/heads/".Length..];
+        
+        // Step 3: Remove all remaining whitespace (handles non-breaking spaces, tabs, etc.)
+        cleaned = WhitespaceRegex.Replace(cleaned, string.Empty);
+        
+        return cleaned;
+    }
 
     private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
